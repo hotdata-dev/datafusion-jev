@@ -6,6 +6,11 @@
 //!   `Projection` and `Filter`; anywhere else the call reaches the synchronous
 //!   invoke path and fails with "async functions should not be called
 //!   directly".
+//! * [`LeafPushdownGuard`] skips DataFusion's two leaf-expression pushdown
+//!   rules for any plan that contains a call, and leaves every other plan
+//!   alone. Those rules move `get_field(k, 'x')` through a filter and
+//!   substitute `k`'s definition without rechecking placement, which would put
+//!   the call below the filter and run it on every row.
 use crate::names::is_jev;
 use datafusion::{
     common::{
@@ -14,7 +19,7 @@ use datafusion::{
     },
     config::ConfigOptions,
     logical_expr::{Aggregate, Expr, Join, LogicalPlan, LogicalPlanBuilder, Sort, Window, col},
-    optimizer::AnalyzerRule,
+    optimizer::{AnalyzerRule, ApplyOrder, OptimizerConfig, OptimizerRule},
 };
 use std::sync::Arc;
 
@@ -22,6 +27,67 @@ const HOIST_PREFIX: &str = "__jev_hoist_";
 
 fn contains_jev(expr: &Expr) -> bool {
     expr.exists(|e| Ok(is_jev(e))).unwrap_or(false)
+}
+
+fn plan_contains_jev(plan: &LogicalPlan) -> bool {
+    let mut found = false;
+    let _ = plan.apply_with_subqueries(|p| {
+        if p.expressions().iter().any(contains_jev) {
+            found = true;
+            return Ok(TreeNodeRecursion::Stop);
+        }
+        Ok(TreeNodeRecursion::Continue)
+    });
+    found
+}
+
+/// Runs a wrapped optimizer rule only for plans that do not call `prompt_jev`.
+#[derive(Debug)]
+pub struct LeafPushdownGuard {
+    inner: Arc<dyn OptimizerRule + Send + Sync>,
+}
+
+impl LeafPushdownGuard {
+    /// Rules that move expressions toward leaves and can carry an async call
+    /// along with them. DataFusion 56 checks only a projection directly below
+    /// the extraction, so a pass-through projection in between (one a collapsed
+    /// `UNION ALL` leaves behind, for instance) still lets the call through.
+    pub const GUARDED: &[&str] = &["extract_leaf_expressions", "push_down_leaf_projections"];
+
+    pub fn wrap(
+        inner: Arc<dyn OptimizerRule + Send + Sync>,
+    ) -> Arc<dyn OptimizerRule + Send + Sync> {
+        Arc::new(Self { inner })
+    }
+}
+
+impl OptimizerRule for LeafPushdownGuard {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    fn apply_order(&self) -> Option<ApplyOrder> {
+        // The guard needs the whole plan to decide, so it drives the traversal
+        // itself and replays the inner rule's own order below.
+        None
+    }
+    fn rewrite(
+        &self,
+        plan: LogicalPlan,
+        config: &dyn OptimizerConfig,
+    ) -> Result<Transformed<LogicalPlan>> {
+        if plan_contains_jev(&plan) {
+            return Ok(Transformed::no(plan));
+        }
+        match self.inner.apply_order() {
+            Some(ApplyOrder::TopDown) => {
+                plan.transform_down_with_subqueries(|p| self.inner.rewrite(p, config))
+            }
+            Some(ApplyOrder::BottomUp) => {
+                plan.transform_up_with_subqueries(|p| self.inner.rewrite(p, config))
+            }
+            None => self.inner.rewrite(plan, config),
+        }
+    }
 }
 
 /// Moves `prompt_jev` calls out of sort keys and window expressions into a

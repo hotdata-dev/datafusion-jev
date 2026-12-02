@@ -69,9 +69,8 @@ async fn window_over_prompt_jev_is_hoisted_and_planned() {
 }
 #[tokio::test]
 async fn filter_runs_before_inference_when_a_field_is_read_through_a_cte() {
-    // DataFusion's leaf pushdown must not move get_field(k, 'choice') and the
-    // volatile call it wraps beneath the filter, which would send every row to
-    // the provider.
+    // DataFusion's leaf pushdown would otherwise move get_field(k, 'choice') and
+    // the call it wraps beneath the filter, sending every row to the provider.
     let mock = Arc::new(Mock::default());
     let result = run(
         mock.clone(),
@@ -92,9 +91,36 @@ async fn filter_runs_before_inference_when_a_field_is_read_through_a_cte() {
     );
 }
 #[tokio::test]
+async fn filter_runs_before_inference_when_a_union_branch_is_empty() {
+    // Collapsing the empty branch leaves a pass-through projection between the
+    // field access and the call, which DataFusion's own volatility check for
+    // leaf pushdown does not look through.
+    let mock = Arc::new(Mock::default());
+    let result = run(
+        mock.clone(),
+        "SELECT id, k.choice FROM ( \
+           SELECT id, prompt_jev(body, 'Topic?', choice := ['a','b']) AS k \
+             FROM (VALUES (1,'keep'),(2,'drop'),(3,'drop'),(4,'drop')) t(id, body) WHERE id = 1 \
+           UNION ALL \
+           SELECT id, prompt_jev(body, 'Topic?', choice := ['a','b']) AS k \
+             FROM (VALUES (1,'keep'),(2,'drop'),(3,'drop'),(4,'drop')) t(id, body) WHERE false \
+         ) u",
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.iter().map(|b| b.num_rows()).sum::<usize>(), 1);
+    let calls = mock.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0]["questions"].as_object().unwrap().len(),
+        1,
+        "only the row that passed the filter is asked about: {}",
+        calls[0]
+    );
+}
+#[tokio::test]
 async fn leaf_pushdown_still_runs_for_queries_without_prompt_jev() {
-    // Registering prompt_jev must not disable DataFusion's optimization for
-    // ordinary queries.
+    // The guard must not disable DataFusion's optimization for ordinary queries.
     let ctx = SessionContext::new();
     datafusion_jev::register(&ctx, Arc::new(Mock::default()));
     let df = datafusion_jev::sql(
