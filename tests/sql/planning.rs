@@ -69,8 +69,9 @@ async fn window_over_prompt_jev_is_hoisted_and_planned() {
 }
 #[tokio::test]
 async fn filter_runs_before_inference_when_a_field_is_read_through_a_cte() {
-    // DataFusion's leaf pushdown would otherwise move get_field(k, 'choice') and
-    // the call it wraps beneath the filter, sending every row to the provider.
+    // DataFusion's leaf pushdown must not move get_field(k, 'choice') and the
+    // volatile call it wraps beneath the filter, which would send every row to
+    // the provider.
     let mock = Arc::new(Mock::default());
     let result = run(
         mock.clone(),
@@ -92,7 +93,8 @@ async fn filter_runs_before_inference_when_a_field_is_read_through_a_cte() {
 }
 #[tokio::test]
 async fn leaf_pushdown_still_runs_for_queries_without_prompt_jev() {
-    // The guard must not disable DataFusion's optimization for ordinary queries.
+    // Registering prompt_jev must not disable DataFusion's optimization for
+    // ordinary queries.
     let ctx = SessionContext::new();
     datafusion_jev::register(&ctx, Arc::new(Mock::default()));
     let df = datafusion_jev::sql(
