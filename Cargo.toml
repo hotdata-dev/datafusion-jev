@@ -6,7 +6,7 @@ license = "MIT OR Apache-2.0"
 description = "Typed Jev decisions in DataFusion SQL"
 
 [dependencies]
-datafusion = { version = "55", default-features = false, features = ["sql", "nested_expressions"] }
+datafusion = { version = "56", default-features = false, features = ["sql", "nested_expressions"] }
 async-trait = "0.1"
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }

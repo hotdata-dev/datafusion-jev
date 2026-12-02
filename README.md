@@ -4,7 +4,7 @@ Ask questions about your text from SQL. `prompt_jev` sends each row to the Jev
 inference service and returns a typed answer: a probability, a choice from a list
 you define, or a score on a scale you define.
 
-Works with DataFusion 55. You bring the HTTP client and API key; the crate handles
+Works with DataFusion 56. You bring the HTTP client and API key; the crate handles
 the SQL syntax, batching, retries, and result types.
 
 ```sql

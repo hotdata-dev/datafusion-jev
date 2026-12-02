@@ -1,4 +1,4 @@
-//! `prompt_jev` for DataFusion 55: ask questions about text from SQL and get
+//! `prompt_jev` for DataFusion 56: ask questions about text from SQL and get
 //! typed answers.
 //!
 //! 1. Implement [`JevClient`] with your HTTP client and API key.

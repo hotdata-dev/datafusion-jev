@@ -2,7 +2,7 @@
 //!
 //! * [`HoistJev`] moves a call out of an `ORDER BY`, a window `OVER (...)`, a
 //!   `GROUP BY`, or a join condition into a projection beneath the node and
-//!   refers to it by column. DataFusion 55 only lifts async calls out of
+//!   refers to it by column. DataFusion 56 only lifts async calls out of
 //!   `Projection` and `Filter`; anywhere else the call reaches the synchronous
 //!   invoke path and fails with "async functions should not be called
 //!   directly".
@@ -48,8 +48,10 @@ pub struct LeafPushdownGuard {
 }
 
 impl LeafPushdownGuard {
-    /// Rules that move expressions toward leaves and, in DataFusion 55, carry
-    /// an async call along with them.
+    /// Rules that move expressions toward leaves and can carry an async call
+    /// along with them. DataFusion 56 checks only a projection directly below
+    /// the extraction, so a pass-through projection in between (one a collapsed
+    /// `UNION ALL` leaves behind, for instance) still lets the call through.
     pub const GUARDED: &[&str] = &["extract_leaf_expressions", "push_down_leaf_projections"];
 
     pub fn wrap(
@@ -67,9 +69,6 @@ impl OptimizerRule for LeafPushdownGuard {
         // The guard needs the whole plan to decide, so it drives the traversal
         // itself and replays the inner rule's own order below.
         None
-    }
-    fn supports_rewrite(&self) -> bool {
-        true
     }
     fn rewrite(
         &self,
@@ -289,6 +288,7 @@ fn hoist_join(join: Join) -> Result<LogicalPlan> {
         schema,
         null_equality,
         null_aware,
+        null_aware_value_keys,
     } = join;
     let original: Vec<Expr> = schema.columns().into_iter().map(Expr::Column).collect();
     // Every call must be computable on one side. A call over both sides has
@@ -332,7 +332,9 @@ fn hoist_join(join: Join) -> Result<LogicalPlan> {
         join_constraint,
         null_equality,
         null_aware,
-    )?;
+    )?
+    // Substitution rewrites the keys in place, so the `NOT IN` key count holds.
+    .with_null_aware_value_keys(null_aware_value_keys);
     // The join now carries the hoisted columns; project back to what was planned.
     LogicalPlanBuilder::from(LogicalPlan::Join(join))
         .project(original)?

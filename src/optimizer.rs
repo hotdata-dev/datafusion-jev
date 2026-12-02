@@ -1,4 +1,4 @@
-//! Physical-plan rules around DataFusion 55's `AsyncFuncExec`, both of which
+//! Physical-plan rules around DataFusion 56's `AsyncFuncExec`, both of which
 //! remove inference the query does not need.
 //!
 //! * [`FilterBeforeJev`] splits a filter that sits above the async node into
