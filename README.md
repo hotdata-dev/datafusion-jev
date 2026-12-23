@@ -1,5 +1,8 @@
 # datafusion-jev
 
+[![CI](https://github.com/hotdata-dev/datafusion-jev/actions/workflows/ci.yml/badge.svg)](https://github.com/hotdata-dev/datafusion-jev/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 Ask questions about your text from SQL. `prompt_jev` sends each row to the Jev
 inference service and returns a typed answer: a probability, a choice from a list
 you define, or a score on a scale you define.
@@ -21,12 +24,20 @@ FROM customer_conversations;
 
 ## Setup
 
-Add the crate to your project, then follow three steps.
+The crate is not on crates.io yet. Add it from Git:
+
+```toml
+[dependencies]
+datafusion-jev = { git = "https://github.com/hotdata-dev/datafusion-jev" }
+```
+
+You also need a Jev API key from the [TypeSafe console](https://console.typesafe.ai/keys).
+Then follow three steps.
 
 **1. Provide the HTTP client.** Implement `JevClient` with whatever HTTP library
 you already use. POST the request body as JSON to
-`https://api.typesafe.ai/v1/systemone` with your API key in a header, and return
-the parsed JSON response. Keep the key on the server; it never appears in SQL.
+`https://api.typesafe.ai/v1/systemone` with the header
+`Authorization: Bearer <API key>`, and return the parsed JSON response. Keep the key on the server; it never appears in SQL.
 
 ```rust
 use datafusion_jev::{JevClient, RequestError};
@@ -38,9 +49,9 @@ struct MyClient { /* http client, api key */ }
 impl JevClient for MyClient {
     async fn request(&self, body: serde_json::Value) -> Result<serde_json::Value, RequestError> {
         // Send `body`. Map the outcome:
-        //   2xx           -> Ok(parsed JSON)
-        //   5xx / network -> Err(RequestError::Unavailable)   (retried)
-        //   4xx / other   -> Err(RequestError::Fatal(reason))  (fails the query)
+        //   2xx                 -> Ok(parsed JSON)
+        //   429 / 5xx / network -> Err(RequestError::Unavailable)   (retried)
+        //   other 4xx / other   -> Err(RequestError::Fatal(reason))  (fails the query)
         todo!()
     }
 }
@@ -51,6 +62,14 @@ impl JevClient for MyClient {
 ```rust
 let ctx = SessionContext::new();
 datafusion_jev::register(&ctx, Arc::new(MyClient::new()));
+```
+
+`register` uses the `jev-latest` alias, which moves when TypeSafe promotes a new
+release. Answers and probabilities can shift between releases, so pin a version
+if your queries rely on tuned thresholds such as `> 0.8`:
+
+```rust
+datafusion_jev::register_with_model(&ctx, Arc::new(MyClient::new()), "jev-1.14.0");
 ```
 
 **3. Run queries through `datafusion_jev::sql`.**
@@ -156,9 +175,11 @@ each row must be judged in complete isolation.
 - **Limits.** Each row's text may be up to 64 KiB after JSON encoding. Longer text
   fails the query. Requests are capped at 256 KiB. Questions may be up to 4,000
   characters, labels 256, and descriptions 1,024.
-- **Outages.** Each request is tried three times with a 30-second timeout. If all
-  fail, the affected rows return NULL and the query completes. Bad credentials,
-  invalid options, or a malformed reply fail the query instead.
+- **Outages.** Each request is tried three times with a 30-second timeout and a
+  short backoff between tries. This covers network errors, rate limits (429),
+  and server errors including overload (529). If all tries fail, the affected
+  rows return NULL and the query completes. Bad credentials, invalid options,
+  or a malformed reply fail the query instead.
 - **Concurrency.** At most eight requests are in flight at a time per registered
   client, across all queries.
 - **Cancelling** a query cancels its in-flight requests.
@@ -173,8 +194,12 @@ Text columns may be `Utf8`, `LargeUtf8`, `Utf8View`, or dictionary-encoded.
 ## Compatibility
 
 The SQL interface follows MotherDuck's public `prompt_jev` for the supported
-subset. This is not MotherDuck code. Multi-question calls (`questions := ...`)
-and the JSON configuration form are not implemented yet.
+subset. This is not MotherDuck code. Not implemented yet:
+
+- `multiple_choice := ...`
+- `box := ...` and image input
+- `questions := ...` (several questions in one call), including its JSON form
+- `model := ...` in SQL. Choose the model with `register_with_model` instead.
 
 ## How it works
 
@@ -186,7 +211,29 @@ collapses repeated identical calls in one projection into a single evaluation.
 Your application stays in charge of credentials, who may run paid inference,
 endpoint configuration, and usage accounting.
 
-## Development
+## Project status
+
+This is an early release (0.1). The SQL interface follows a preview feature, so
+it can still change between versions. Pin a Git revision if you need stability.
+
+## Getting help
+
+- **Bugs and feature requests:** open an
+  [issue](https://github.com/hotdata-dev/datafusion-jev/issues). For a bug,
+  include the query, the DataFusion version, and the error message. Leave out
+  API keys and private data.
+- **Questions about Jev itself** (models, pricing, rate limits): see the
+  [TypeSafe docs](https://docs.typesafe.ai).
+
+## Contributing
+
+Contributions are welcome, from typo fixes to new features. For anything larger
+than a small fix, open an issue first so we can agree on the approach.
+
+Good places to start are the items listed under [Compatibility](#compatibility)
+as not implemented yet.
+
+Before you open a pull request, run:
 
 ```sh
 cargo fmt --check
@@ -194,5 +241,18 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Tests run real DataFusion plans against a mock service. No network access or
-credentials are needed.
+These tests run real DataFusion plans against a mock service. You do not need
+network access, an API key, or a TypeSafe account to contribute. Add a test for
+any behaviour you change; `tests/sql/` has examples to copy.
+
+Two end-to-end tests call the real Jev service. They cost a few tokens, so
+`cargo test` skips them, and CI runs them only after a change is merged. To run
+them yourself:
+
+```sh
+TYPESAFE_API_KEY=... cargo test --test live -- --ignored
+```
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
