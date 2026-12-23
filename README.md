@@ -1,5 +1,8 @@
 # datafusion-jev
 
+[![CI](https://github.com/hotdata-dev/datafusion-jev/actions/workflows/ci.yml/badge.svg)](https://github.com/hotdata-dev/datafusion-jev/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 Ask questions about your text from SQL. `prompt_jev` sends each row to the Jev
 inference service and returns a typed answer: a probability, a choice from a list
 you define, or a score on a scale you define.
@@ -21,7 +24,15 @@ FROM customer_conversations;
 
 ## Setup
 
-Add the crate to your project, then follow three steps.
+The crate is not on crates.io yet. Add it from Git:
+
+```toml
+[dependencies]
+datafusion-jev = { git = "https://github.com/hotdata-dev/datafusion-jev" }
+```
+
+You also need a Jev API key from the [TypeSafe console](https://console.typesafe.ai/keys).
+Then follow three steps.
 
 **1. Provide the HTTP client.** Implement `JevClient` with whatever HTTP library
 you already use. POST the request body as JSON to
@@ -200,7 +211,29 @@ collapses repeated identical calls in one projection into a single evaluation.
 Your application stays in charge of credentials, who may run paid inference,
 endpoint configuration, and usage accounting.
 
-## Development
+## Project status
+
+This is an early release (0.1). The SQL interface follows a preview feature, so
+it can still change between versions. Pin a Git revision if you need stability.
+
+## Getting help
+
+- **Bugs and feature requests:** open an
+  [issue](https://github.com/hotdata-dev/datafusion-jev/issues). For a bug,
+  include the query, the DataFusion version, and the error message. Leave out
+  API keys and private data.
+- **Questions about Jev itself** (models, pricing, rate limits): see the
+  [TypeSafe docs](https://docs.typesafe.ai).
+
+## Contributing
+
+Contributions are welcome, from typo fixes to new features. For anything larger
+than a small fix, open an issue first so we can agree on the approach.
+
+Good places to start are the items listed under [Compatibility](#compatibility)
+as not implemented yet.
+
+Before you open a pull request, run:
 
 ```sh
 cargo fmt --check
@@ -208,12 +241,18 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Tests run real DataFusion plans against a mock service. No network access or
-credentials are needed.
+These tests run real DataFusion plans against a mock service. You do not need
+network access, an API key, or a TypeSafe account to contribute. Add a test for
+any behaviour you change; `tests/sql/` has examples to copy.
 
 Two end-to-end tests call the real Jev service. They cost a few tokens, so
-`cargo test` skips them. To run them:
+`cargo test` skips them, and CI runs them only after a change is merged. To run
+them yourself:
 
 ```sh
 TYPESAFE_API_KEY=... cargo test --test live -- --ignored
 ```
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
