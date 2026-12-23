@@ -446,3 +446,24 @@ async fn timed_out_request_is_retried() {
     assert!(display(&result).contains("0.9"));
     assert_eq!(client.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
+#[tokio::test]
+async fn model_defaults_to_the_alias_and_can_be_pinned() {
+    let sql = "SELECT prompt_jev(body,'q') FROM (VALUES ('a'), ('b')) t(body)";
+    let mock = Arc::new(Mock::default());
+    run(mock.clone(), sql).await.unwrap();
+    assert_eq!(mock.calls.lock().unwrap()[0]["model"], "jev-latest");
+
+    // Both request shapes carry the model: batched, then single-row.
+    for sql in [sql, "SELECT prompt_jev('a','q')"] {
+        let mock = Arc::new(Mock::default());
+        let ctx = datafusion::prelude::SessionContext::new();
+        datafusion_jev::register_with_model(&ctx, mock.clone(), "jev-1.14.0");
+        datafusion_jev::sql(&ctx, sql)
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        assert_eq!(mock.calls.lock().unwrap()[0]["model"], "jev-1.14.0");
+    }
+}

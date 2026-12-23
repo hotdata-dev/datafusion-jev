@@ -26,23 +26,26 @@ use tokio::sync::Semaphore;
 struct Jev {
     signature: Signature,
     client: Arc<dyn JevClient>,
+    model: String,
     permits: Arc<Semaphore>,
 }
 impl PartialEq for Jev {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.client, &other.client)
+        Arc::ptr_eq(&self.client, &other.client) && self.model == other.model
     }
 }
 impl Eq for Jev {}
 impl Hash for Jev {
     fn hash<H: Hasher>(&self, state: &mut H) {
         (Arc::as_ptr(&self.client) as *const () as usize).hash(state);
+        self.model.hash(state);
     }
 }
-pub fn function(client: Arc<dyn JevClient>) -> ScalarUDF {
+pub fn function(client: Arc<dyn JevClient>, model: String) -> ScalarUDF {
     AsyncScalarUDF::new(Arc::new(Jev {
         signature: Signature::any(2, Volatility::Volatile),
         client,
+        model,
         permits: Arc::new(Semaphore::new(8)),
     }))
     .into_scalar_udf()
@@ -265,10 +268,10 @@ fn question_json(q: &Question) -> Value {
     }
     v
 }
-fn request_body(q: &Question, rows: &[(usize, String)]) -> Value {
+fn request_body(model: &str, q: &Question, rows: &[(usize, String)]) -> Value {
     if rows.len() == 1 {
         return json!({
-            "model": "jev-latest",
+            "model": model,
             "state": rows[0].1,
             "questions": {"row_0": question_json(q)},
         });
@@ -292,7 +295,7 @@ fn request_body(q: &Question, rows: &[(usize, String)]) -> Value {
             (format!("row_{i}"), question)
         })
         .collect();
-    json!({"model": "jev-latest", "state": state, "questions": questions})
+    json!({"model": model, "state": state, "questions": questions})
 }
 /// The requests to make for one input array.
 struct Batches {
@@ -358,7 +361,7 @@ impl Jev {
         q: &Question,
         rows: Vec<(usize, String)>,
     ) -> Result<Vec<(usize, ScalarValue)>> {
-        let body = request_body(q, &rows);
+        let body = request_body(&self.model, q, &rows);
         // Backstop only: rows are already split by encoded size, so a single-row
         // batch cannot reach this limit through input length alone.
         if serde_json::to_vec(&body)

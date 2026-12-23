@@ -25,10 +25,12 @@ use std::sync::Arc;
 /// bodies in these errors; they can surface in query error messages.
 #[derive(Debug)]
 pub enum RequestError {
-    /// Network error, timeout, or 5xx. Retried; if retries run out the
-    /// affected rows become NULL and the query still completes.
+    /// Network error, timeout, 429 (rate limited), or 5xx including 529
+    /// (overloaded). Retried with backoff; if retries run out the affected
+    /// rows become NULL and the query still completes.
     Unavailable,
-    /// Authentication, invalid request, or malformed response. Fails the query.
+    /// Authentication, invalid request (other 4xx), or malformed response.
+    /// Fails the query.
     Fatal(String),
 }
 /// Your HTTP client for the Jev service. POST `body` as JSON to the endpoint
@@ -38,11 +40,22 @@ pub enum RequestError {
 pub trait JevClient: Send + Sync + std::fmt::Debug {
     async fn request(&self, body: Value) -> Result<Value, RequestError>;
 }
+/// The model [`register`] uses. An alias: it moves when the provider promotes
+/// a new release, which can shift probabilities.
+pub const DEFAULT_MODEL: &str = "jev-latest";
+
 /// Make `prompt_jev` available in this session. Call once per `SessionContext`.
 /// Then run queries with [`sql()`], or call [`rewrite`] before planning if you
-/// parse SQL yourself.
+/// parse SQL yourself. Uses [`DEFAULT_MODEL`].
 pub fn register(ctx: &SessionContext, client: Arc<dyn JevClient>) {
-    ctx.register_udf(udf::function(client));
+    register_with_model(ctx, client, DEFAULT_MODEL);
+}
+
+/// [`register`] with a specific model, for example `"jev-1.14.0"`. Pin a
+/// versioned model when queries depend on tuned probability or confidence
+/// thresholds, so an alias update cannot change their results.
+pub fn register_with_model(ctx: &SessionContext, client: Arc<dyn JevClient>, model: &str) {
+    ctx.register_udf(udf::function(client, model.to_owned()));
     let state_ref = ctx.state_ref();
     let mut state = state_ref.write();
     // Keep DataFusion's optimizer list as is, except that the two leaf-pushdown
